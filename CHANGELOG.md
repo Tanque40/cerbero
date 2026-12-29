@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- `cerbero-core` creates, opens and saves vaults in format version 1, changes the master password and rotates the recovery key. The format is not declared stable yet, so `FORMAT_VERSION` is still 0.
+- Test vectors for format version 1, produced by an independent Python implementation, and fuzz targets for the header, the payload and the recovery key.
 - Initial project structure generated from AI Project Starter, licensed AGPL-3.0-only.
 - Cargo workspace with `cerbero-core` and `cerbero-cli`, pinned toolchain and workspace lints.
 - `make check` runs rustfmt, clippy, tests and cargo-deny; CI runs it on Linux and tests on macOS.

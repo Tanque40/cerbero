@@ -1,6 +1,6 @@
 # Vault format, version 1
 
-- Status: Draft. The format is stable only when `cerbero_core::FORMAT_VERSION` is 1, its test vectors are committed and [ADR 0005](../decisions/0005-vault-format-v1.md) is accepted.
+- Status: Draft, implemented in `cerbero-core`. What is left before it is stable is measuring the default Argon2id parameters on the maintainers' machines ([section 6](#6-argon2id-parameters)). The format is stable only when `cerbero_core::FORMAT_VERSION` is 1, its test vectors are committed and [ADR 0005](../decisions/0005-vault-format-v1.md) is accepted.
 - Decisions behind it: [ADR 0002](../decisions/0002-own-versioned-vault-format.md) (own versioned format), [ADR 0003](../decisions/0003-argon2id-and-xchacha20-poly1305.md) (Argon2id and XChaCha20-Poly1305), [ADR 0004](../decisions/0004-recovery-key.md) (recovery key), [ADR 0005](../decisions/0005-vault-format-v1.md) (the choices in this document).
 
 This document is the normative description of a Cerbero vault file. An implementation that follows it byte for byte must be able to open every vault that Cerbero writes. The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
@@ -106,7 +106,7 @@ The associated data is the full 255-byte header, so changing any header byte, in
 | variable | entries | `entry_count` entries, back to back. |
 | variable | padding | Zero bytes up to the smallest multiple of 4096 that holds everything above. May be empty. |
 
-A reader MUST reject a payload whose padding contains a non-zero byte, or whose entries end past the plaintext.
+A reader MUST reject a payload whose padding contains a non-zero byte or is 4096 bytes or longer, whose `revision` is 0, or whose entries end past the plaintext. Together with the entry and field rules below, this leaves a single valid encoding for each vault.
 
 #### Entry
 
@@ -192,7 +192,7 @@ where `slot_params` is every byte of the body before `wrap_nonce`. The slot AAD 
 
 - The reader bounds only stop a hostile file from making Cerbero allocate or compute without limit. They are not a security floor: lowering the parameters in a file changes the password KEK, so the unwrap fails.
 - The writer minimum is RFC 9106's second recommended option, the floor below which Cerbero will not create or rewrite a vault through its public API. Test vectors use smaller values through the crate-private function.
-- The default takes about 0.6 seconds on one core of the cloud development container (measured 2026-11-23 with `argon2` 0.5, which computes lanes one after another unless its `parallel` feature is on). It must be measured on the maintainers' machines before version 1 is declared stable ([ADR 0003](../decisions/0003-argon2id-and-xchacha20-poly1305.md)); the target is 0.5 to 1 second.
+- The default takes about 0.6 seconds on one core of the cloud development container (measured 2026-11-23 with `argon2` 0.5, which computes lanes one after another unless its `parallel` feature is on; 0.66 to 0.68 seconds on 2026-12-29 with `argon2` 0.6, over five runs). It must be measured on the maintainers' machines before version 1 is declared stable ([ADR 0003](../decisions/0003-argon2id-and-xchacha20-poly1305.md)); the target is 0.5 to 1 second.
 - The CLI SHOULD offer to raise the parameters when it opens a vault whose parameters are below the current default, by rewriting the password slot ([section 8.3](#83-changing-the-master-password)).
 
 ## 7. Recovery key encoding
@@ -264,9 +264,9 @@ These must be committed under `crates/cerbero-core/tests/vectors/` and loaded by
 | `vault-v1-entries.json` | The same keys with one entry of each kind, including a binary field value, a non-ASCII name and an empty value. |
 | `vault-v1-password-changed.json` | `vault-v1-empty` after a password change: slot 1 is byte-identical and the old recovery key still opens it. |
 
-Each `vault-v1-*` vector is checked two ways: the crate-private writer, given the fixed inputs, must produce the expected bytes exactly; and the public reader must open the expected bytes with both the password and the recovery key.
+The vectors come from `tests/vectors/generate.py`, a separate implementation of this document over libsodium and the reference Argon2 code. Each `vault-v1-*` vector is checked two ways: the crate-private writer, given the fixed inputs, must produce the expected bytes exactly; and the public reader must open the expected bytes with both the password and the recovery key.
 
-Generated, not committed, in `tests/format.rs`:
+Generated, not committed, in `tests/format.rs`, or in the unit tests of `src/payload.rs` and `src/vault.rs` when they need the crate-private writer:
 
 - Flipping any single bit of `vault-v1-entries` fails to open with both keys, and returns no plaintext.
 - Truncating the file at every length, or appending one byte, is rejected.
