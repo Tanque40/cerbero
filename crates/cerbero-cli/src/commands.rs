@@ -2,7 +2,7 @@
 //! What each command does.
 
 use cerbero_core::{
-    Entry, EntryKind, ExposeSecret, Field, KdfParams, MasterPassword, RecoveryKey, Vault,
+    Entry, EntryId, EntryKind, ExposeSecret, Field, KdfParams, MasterPassword, RecoveryKey, Vault,
     Visibility,
 };
 use std::io::{self, Write};
@@ -20,6 +20,7 @@ use crate::vault_file::{self, ExclusiveVault, StagedFile};
 /// NIST SP 800-63B-4 asks for 15 characters when a password is the only factor.
 const RECOMMENDED_PASSWORD_LEN: usize = 15;
 const ATTEMPTS: usize = 3;
+const VISIBLE_FIELDS: [&str; 2] = ["host", "username"];
 
 pub fn run(args: Args) -> Result<(), Error> {
     let path = match args.vault {
@@ -30,6 +31,8 @@ pub fn run(args: Args) -> Result<(), Error> {
         Command::Init => init(&path),
         Command::Add { kind, name } => add(&path, kind, &name),
         Command::Show { name, reveal } => show(&path, &name, reveal),
+        Command::Edit { name } => edit(&path, &name),
+        Command::Remove { name } => remove(&path, &name),
         Command::List => list(&path),
     }
 }
@@ -65,7 +68,7 @@ fn ask_new_master_password() -> Result<MasterPassword, Error> {
              the vault file can try to guess it.\nSeveral random words are stronger and easier to \
              remember. Use it anyway? [y/N] "
         ))?;
-        if !matches!(answer.as_str(), "y" | "Y" | "yes") {
+        if !is_yes(&answer) {
             return Err(Error::InitCancelled);
         }
     }
@@ -125,13 +128,15 @@ fn add(path: &Path, kind: Kind, name: &str) -> Result<(), Error> {
 
     let now = now();
     let mut entry = Entry::new(kind.into(), name, now)?;
-    for field in ["host", "username"] {
+    for field in VISIBLE_FIELDS {
         let value = terminal::ask(&format!("{field} (Enter to skip): "))?;
         if !value.is_empty() {
             entry.set_field(field, Visibility::Visible, value.as_bytes(), now)?;
         }
     }
-    let password = ask_password_to_store()?;
+    let password = ask_password_to_store("password (hidden): ")?.ok_or(Error::Input(
+        "the password cannot be empty. Nothing was saved",
+    ))?;
     entry.set_field("password", Visibility::Secret, password.as_bytes(), now)?;
 
     vault.add_entry(entry)?;
@@ -141,23 +146,124 @@ fn add(path: &Path, kind: Kind, name: &str) -> Result<(), Error> {
 
 /// Asks twice, because a typing mistake in hidden text would only be noticed
 /// when the password does not work. Asks again after a mismatch, so that the
-/// user keeps the fields already typed.
-fn ask_password_to_store() -> Result<Zeroizing<String>, Error> {
+/// user keeps the fields already typed. Returns nothing for an empty answer.
+fn ask_password_to_store(prompt: &str) -> Result<Option<Zeroizing<String>>, Error> {
     for _ in 0..ATTEMPTS {
-        let password = terminal::ask_secret("password (hidden): ")?;
+        let password = terminal::ask_secret(prompt)?;
         if password.is_empty() {
-            return Err(Error::Input(
-                "the password cannot be empty. Nothing was saved",
-            ));
+            return Ok(None);
         }
         if same(&password, &terminal::ask_secret("repeat password: ")?) {
-            return Ok(password);
+            return Ok(Some(password));
         }
         terminal::print("The passwords are different.\n")?;
     }
     Err(Error::Input(
         "the passwords are different. Nothing was saved",
     ))
+}
+
+fn edit(path: &Path, name: &str) -> Result<(), Error> {
+    let file = ExclusiveVault::lock(path)?;
+    let mut vault = open(&file.read()?)?;
+    let id = find_one(&vault, name)?;
+    let no_entry = || Error::NoEntry(printable(name).to_string());
+    let entry = vault.entry_mut(id).ok_or_else(no_entry)?;
+    if !matches!(
+        entry.kind(),
+        EntryKind::Login | EntryKind::Rdp | EntryKind::HypervisorConsole
+    ) {
+        return Err(Error::NotEditable(printable(name).to_string()));
+    }
+
+    let now = now();
+    let mut changed = false;
+    for field in VISIBLE_FIELDS {
+        changed |= edit_visible_field(entry, field, now)?;
+    }
+    if let Some(password) = ask_password_to_store("new password (hidden, Enter to keep): ")? {
+        entry.set_field("password", Visibility::Secret, password.as_bytes(), now)?;
+        changed = true;
+    }
+    if !changed {
+        return print_line("Nothing was changed.");
+    }
+    file.replace(&vault.save()?)?;
+    print_line(&format!(
+        "Saved {}. Revision {}.",
+        *printable(name),
+        vault.revision()
+    ))
+}
+
+/// Shows the current value and asks for a new one. Returns whether it changed.
+fn edit_visible_field(entry: &mut Entry, name: &str, now: i64) -> Result<bool, Error> {
+    let Some(current) = entry.field(name) else {
+        let value = terminal::ask(&format!("{name} (Enter to skip): "))?;
+        if value.is_empty() {
+            return Ok(false);
+        }
+        entry.set_field(name, Visibility::Visible, value.as_bytes(), now)?;
+        return Ok(true);
+    };
+    // Another program could have stored this field as secret. Respect that.
+    let visibility = current.visibility();
+    let shown = match visibility {
+        Visibility::Visible => printable_value(current.expose_value()),
+        Visibility::Secret => Zeroizing::new("hidden".to_owned()),
+    };
+    let value = terminal::ask(&format!(
+        "{name} [{}] (Enter to keep, - to remove): ",
+        *shown
+    ))?;
+    match value.as_str() {
+        "" => Ok(false),
+        "-" => Ok(entry.remove_field(name, now)),
+        value => {
+            entry.set_field(name, visibility, value.as_bytes(), now)?;
+            Ok(true)
+        }
+    }
+}
+
+fn remove(path: &Path, name: &str) -> Result<(), Error> {
+    let file = ExclusiveVault::lock(path)?;
+    let mut vault = open(&file.read()?)?;
+    let id = find_one(&vault, name)?;
+    let name = printable(name);
+    let kind = vault
+        .entry(id)
+        .map_or("entry", |entry| kind_name(entry.kind()));
+    let answer = terminal::ask(&format!(
+        "Remove {} ({kind})? This cannot be undone. [y/N] ",
+        *name
+    ))?;
+    if !is_yes(&answer) {
+        return Err(Error::Cancelled);
+    }
+    drop(vault.remove_entry(id));
+    file.replace(&vault.save()?)?;
+    print_line(&format!(
+        "Removed {}. Revision {}.",
+        *name,
+        vault.revision()
+    ))
+}
+
+/// The only entry with this name. Changing one of several would be a guess.
+fn find_one(vault: &Vault, name: &str) -> Result<EntryId, Error> {
+    let mut matches = vault.entries().iter().filter(|entry| entry.name() == name);
+    let entry = matches
+        .next()
+        .ok_or_else(|| Error::NoEntry(printable(name).to_string()))?;
+    if matches.next().is_some() {
+        return Err(Error::AmbiguousName(printable(name).to_string()));
+    }
+    Ok(entry.id())
+}
+
+fn is_yes(answer: &str) -> bool {
+    matches!(answer, "y" | "Y" | "yes")
 }
 
 fn show(path: &Path, name: &str, reveal: bool) -> Result<(), Error> {

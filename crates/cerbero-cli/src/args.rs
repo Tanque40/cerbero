@@ -43,6 +43,10 @@ pub enum Command {
         #[arg(long)]
         reveal: bool,
     },
+    /// Change the host, user name or password of a credential.
+    Edit { name: String },
+    /// Remove an entry, after asking for confirmation.
+    Remove { name: String },
     /// List every entry, without secret values.
     List,
 }

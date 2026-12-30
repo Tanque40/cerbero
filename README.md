@@ -2,7 +2,7 @@
 
 Cerbero is a password and secrets vault for infrastructure administrators. It starts as a personal command-line tool for passwords, SSH keys and server credentials, and will grow into an end-to-end encrypted team vault. The server never sees plaintext.
 
-> **Status: early development.** The command-line tool can create a vault and add, show and list credentials. It cannot change or remove an entry, change the master password or use the recovery key yet, and nothing has been released. Do not store real secrets in it.
+> **Status: early development.** The command-line tool can create a vault and add, show, list, change and remove credentials. It cannot change the master password or use the recovery key yet, and nothing has been released. Do not store real secrets in it.
 
 ## Design at a glance
 
@@ -21,11 +21,13 @@ cerbero add console vcenter-prod      # kinds: login, rdp, console
 cerbero list
 cerbero show vcenter-prod             # hides the password
 cerbero show vcenter-prod --reveal    # prints it
+cerbero edit vcenter-prod             # asks field by field, Enter keeps the current value
+cerbero remove vcenter-prod           # asks for confirmation
 ```
 
 Every command except `init` asks for the master password, and nothing stays unlocked between commands. Secrets are never arguments: Cerbero asks for them in the terminal without showing them.
 
-The vault is `$XDG_DATA_HOME/cerbero/vault.cerbero`, or `~/.local/share/cerbero/vault.cerbero` if that variable is not set, on both Linux and macOS. Choose another file with `--vault` or the `CERBERO_VAULT` variable. The file is encrypted, so it is safe to copy it as a backup. Keep the recovery key somewhere else.
+The vault is `$XDG_DATA_HOME/cerbero/vault.cerbero`, or `~/.local/share/cerbero/vault.cerbero` if that variable is not set, on both Linux and macOS. Choose another file with `--vault` or the `CERBERO_VAULT` variable. The file is encrypted, so it is safe to copy it as a backup. Keep the recovery key somewhere else. Changing or removing a credential does not touch older copies, which still hold the old value, nor the password on the server itself.
 
 ## Build and check
 
