@@ -33,6 +33,8 @@ Secret material means master passwords, derived keys, data keys, recovery keys, 
 - Hold secrets in types that wipe memory on drop (`zeroize::Zeroizing`, `secrecy::SecretBox` or a type that derives `ZeroizeOnDrop`). Do not keep copies in `String` or `Vec<u8>` that outlive the operation.
 - Secret types must not implement `Debug`, `Display` or `Serialize` in a way that reveals their contents. Redact instead (`[REDACTED]`).
 - Never log, print, put in an error message or put in a panic message any secret or any value derived from one.
+- Turn on the `zeroize` feature of every cryptographic crate that has one, and check what it covers. For example, `argon2` 0.6 does not wipe the working memory that it allocates itself, so `cerbero-core` allocates and wipes it.
+- Reserve the final size of a buffer before writing secrets into it. A buffer that grows moves, and leaves an unwiped copy behind.
 - Compare secrets and authentication tags in constant time (`subtle`), never with `==`.
 - Read passwords from the terminal without echo. Never accept a secret as a command-line argument or an environment variable, because other processes and shell history can see them.
 - Tests use synthetic secrets only, generated in the test or written as obviously fake constants.

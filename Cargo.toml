@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/cerbero-core", "crates/cerbero-cli"]
+# The fuzz targets need a nightly toolchain, so they are a workspace of their own.
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.0.0"
@@ -14,6 +16,8 @@ publish = false
 unsafe_code = "forbid"
 missing_debug_implementations = "warn"
 unused_qualifications = "warn"
+# `cargo fuzz` sets `--cfg fuzzing` to reach the private parsers.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
@@ -29,3 +33,8 @@ mem_forget = "deny"
 overflow-checks = true
 lto = true
 codegen-units = 1
+
+# Argon2id and XChaCha20-Poly1305 are far too slow without optimization, and the
+# tests run them thousands of times. This affects dependencies only.
+[profile.dev.package."*"]
+opt-level = 3

@@ -2,7 +2,7 @@
 
 Cerbero is a password and secrets vault for infrastructure administrators. It starts as a personal command-line tool for passwords, SSH keys and server credentials, and will grow into an end-to-end encrypted team vault. The server never sees plaintext.
 
-> **Status: early development.** There is no stable vault format yet. Do not store real secrets in it.
+> **Status: early development.** The vault format is stable, but the command-line tool cannot use it yet and nothing has been released. Do not store real secrets in it.
 
 ## Design at a glance
 

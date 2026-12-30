@@ -15,7 +15,7 @@
 
 Add a dependency such as `proptest`, `tempfile` or `assert_cmd` as a `[dev-dependencies]` entry of the crate that needs it, when the first test uses it.
 
-## Required coverage before vault format 1
+## Required coverage for vault format 1
 
 - Open a vault with the master password, and with the recovery key alone.
 - Changing the master password keeps the recovery key valid.
@@ -30,7 +30,7 @@ Add a dependency such as `proptest`, `tempfile` or `assert_cmd` as a `[dev-depen
 
 - Use synthetic secrets only, generated in the test or written as obviously fake constants. Never use a real vault, password or key.
 - Keep tests deterministic. Code that needs randomness takes the nonce and salt as parameters in a crate-private function, so vectors can fix them; the public API always draws them from the operating system.
-- Use minimal Argon2id parameters in tests to keep them fast. Test production parameters in a separate test marked `#[ignore]`, run with `cargo test -- --ignored`.
+- Use minimal Argon2id parameters in tests to keep them fast. Test production parameters in a separate test marked `#[ignore]`, run with `cargo test --release -- --ignored`.
 - `unwrap`, `expect` and `panic!` are allowed in tests (`clippy.toml`) and nowhere else.
 - Every bug fix adds a test that fails without the fix.
 - Never edit a committed test vector. A format change adds new vectors.

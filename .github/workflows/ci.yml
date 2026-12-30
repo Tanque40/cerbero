@@ -49,9 +49,11 @@ jobs:
           tool: typos,zizmor,cargo-machete
       - run: make lint
 
-  # The maintainers work on macOS, so tests also run there.
+  # The maintainers work on macOS, so tests also run there. This uses an Intel
+  # runner because GitHub often has no free arm64 one, and then cancels the job
+  # after 15 minutes. Go back to macos-latest when that stops.
   test-macos:
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
