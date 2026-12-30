@@ -20,6 +20,8 @@ use std::process::Command;
 use tempfile::TempDir;
 
 const MASTER: &str = "synthetic master password";
+const NEW_MASTER: &str = "another synthetic master";
+const RECOVERY_PROMPT: &str = "Recovery key (hidden, you can paste it): ";
 const SECRET: &str = "synthetic-Secret 1";
 const TIMEOUT_MS: u64 = 60_000;
 
@@ -36,14 +38,18 @@ impl Fixture {
     }
 
     fn with_entries(entries: Vec<Entry>) -> Self {
+        Self::with_recovery_key(entries).0
+    }
+
+    fn with_recovery_key(entries: Vec<Entry>) -> (Self, RecoveryKey) {
         let fixture = Self::empty_directory();
         let params = KdfParams::new(64 * 1024, 2, 1).unwrap();
-        let (mut vault, _) = Vault::create(&MasterPassword::new(MASTER), params).unwrap();
+        let (mut vault, key) = Vault::create(&MasterPassword::new(MASTER), params).unwrap();
         for entry in entries {
             vault.add_entry(entry).unwrap();
         }
         fs::write(fixture.vault(), vault.save().unwrap()).unwrap();
-        fixture
+        (fixture, key)
     }
 
     fn vault(&self) -> PathBuf {
@@ -209,17 +215,20 @@ fn init_rejects_empty_and_mistyped_passwords_and_warns_about_short_ones() {
     let (code, shown) = finish(session);
     assert!(code == 1 && shown.contains("cannot be empty"), "{shown}");
 
-    let mut session = fixture.start(&["init"], None);
-    answer(&mut session, "New master password: ", MASTER);
-    answer(&mut session, "Repeat it: ", "another synthetic password");
-    let (code, shown) = finish(session);
-    assert!(code == 1 && shown.contains("are different"), "{shown}");
-
+    // Each mistake asks again, up to three times.
     let mut session = fixture.start(&["init"], None);
     answer(&mut session, "New master password: ", "short");
     answer(&mut session, "Use it anyway? [y/N] ", "");
+    for _ in 0..2 {
+        answer(&mut session, "New master password: ", MASTER);
+        answer(&mut session, "Repeat it: ", "another synthetic password");
+        session.exp_string("are different").unwrap();
+    }
     let (code, shown) = finish(session);
-    assert!(code == 1 && shown.contains("cancelled"), "{shown}");
+    assert!(
+        code == 1 && shown.contains("Nothing was changed"),
+        "{shown}"
+    );
 
     assert_eq!(files_in(fixture.directory.path()), 0);
 }
@@ -454,6 +463,106 @@ fn stored_control_characters_never_reach_the_terminal() {
         assert!(!shown.contains(hostile), "{shown:?}");
         assert!(shown.contains(r"\u{1b}]0;owned"), "{shown:?}");
     }
+}
+
+/// Checks a vault after its master password changed from `MASTER` to
+/// `NEW_MASTER`: only the new one and the same recovery key open it.
+fn assert_password_changed(fixture: &Fixture, recovery_key: &RecoveryKey) {
+    let file = fs::read(fixture.vault()).unwrap();
+    assert!(Vault::open_with_password(&file, &MasterPassword::new(MASTER)).is_err());
+    let vault = open(&fixture.vault(), NEW_MASTER);
+    assert_eq!(vault.revision(), 2);
+    assert_eq!(vault.kdf_params(), KdfParams::DEFAULT);
+    let password = vault.entries()[0].field("password").unwrap();
+    assert_eq!(password.expose_value(), SECRET.as_bytes());
+    assert!(Vault::open_with_recovery_key(&file, recovery_key).is_ok());
+    assert_eq!(mode(&fixture.vault()), 0o600);
+}
+
+#[test]
+fn passwd_replaces_the_master_password_and_keeps_the_recovery_key() {
+    let (fixture, key) = Fixture::with_recovery_key(vec![login("kept")]);
+    let mut session = fixture.start(&["passwd"], None);
+    let mut shown = answer(&mut session, "Master password: ", MASTER);
+    shown += &answer(&mut session, "New master password: ", NEW_MASTER);
+    shown += &answer(&mut session, "Repeat it: ", NEW_MASTER);
+    let (code, rest) = finish(session);
+    shown += &rest;
+    assert_eq!(code, 0, "{shown}");
+    assert!(shown.contains("Older copies"), "{shown}");
+    assert!(!shown.contains(MASTER) && !shown.contains(NEW_MASTER));
+    assert_password_changed(&fixture, &key);
+}
+
+#[test]
+fn recover_sets_a_master_password_with_only_the_recovery_key() {
+    use cerbero_core::ExposeSecret;
+
+    let (fixture, key) = Fixture::with_recovery_key(vec![login("kept")]);
+    let text = key.to_text();
+    let text = text.expose_secret();
+    let mut session = fixture.start(&["recover"], None);
+    let mut shown = answer(&mut session, RECOVERY_PROMPT, &text[1..]);
+    shown += &session.exp_string("does not have 53 characters").unwrap();
+    // As someone could copy it from paper.
+    let typed = format!(" {} ", text.to_lowercase().replace('-', " "));
+    shown += &answer(&mut session, RECOVERY_PROMPT, &typed);
+    // A mistake here does not ask for the recovery key again.
+    shown += &answer(&mut session, "New master password: ", NEW_MASTER);
+    shown += &answer(&mut session, "Repeat it: ", "mistyped");
+    shown += &answer(&mut session, "New master password: ", NEW_MASTER);
+    shown += &answer(&mut session, "Repeat it: ", NEW_MASTER);
+    let (code, rest) = finish(session);
+    shown += &rest;
+    assert_eq!(code, 0, "{shown}");
+    assert!(!shown.contains(NEW_MASTER), "{shown}");
+    assert!(!shown.contains(&text[5..14]), "the key was echoed: {shown}");
+    assert!(
+        !shown.contains(&typed[6..15]),
+        "the key was echoed: {shown}"
+    );
+    assert_password_changed(&fixture, &key);
+}
+
+#[test]
+fn a_failed_passwd_or_recover_leaves_the_vault_as_it_was() {
+    use cerbero_core::ExposeSecret;
+
+    let (fixture, key) = Fixture::with_recovery_key(vec![login("kept")]);
+    let (_, other_key) = Fixture::with_recovery_key(Vec::new());
+    let before = fs::read(fixture.vault()).unwrap();
+
+    let (code, shown) = fixture.run(&["passwd"], "wrong");
+    assert!(code == 1 && shown.contains("wrong password"), "{shown}");
+
+    let mut session = fixture.start(&["passwd"], None);
+    answer(&mut session, "Master password: ", MASTER);
+    answer(&mut session, "New master password: ", "");
+    let (code, shown) = finish(session);
+    assert!(code == 1 && shown.contains("cannot be empty"), "{shown}");
+
+    // A well-formed key of another vault.
+    let mut session = fixture.start(&["recover"], None);
+    let text = other_key.to_text();
+    answer(&mut session, RECOVERY_PROMPT, text.expose_secret());
+    let (code, shown) = finish(session);
+    assert!(code == 1 && shown.contains("wrong recovery key"), "{shown}");
+
+    let mut session = fixture.start(&["recover"], None);
+    for _ in 0..3 {
+        answer(&mut session, RECOVERY_PROMPT, "0000");
+    }
+    let (code, shown) = finish(session);
+    assert!(code == 1 && shown.contains("53 characters"), "{shown}");
+
+    let mut session = fixture.start(&["recover"], None);
+    let text = key.to_text();
+    answer(&mut session, RECOVERY_PROMPT, text.expose_secret());
+    answer(&mut session, "New master password: ", "");
+    let (code, shown) = finish(session);
+    assert!(code == 1 && shown.contains("cannot be empty"), "{shown}");
+
+    assert_eq!(fs::read(fixture.vault()).unwrap(), before);
 }
 
 #[test]

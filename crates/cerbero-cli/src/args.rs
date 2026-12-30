@@ -49,6 +49,10 @@ pub enum Command {
     Remove { name: String },
     /// List every entry, without secret values.
     List,
+    /// Change the master password. The recovery key stays the same.
+    Passwd,
+    /// Open the vault with the recovery key and choose a new master password.
+    Recover,
 }
 
 /// Kinds of credential that `cerbero add` can create.
