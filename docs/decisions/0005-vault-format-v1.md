@@ -1,6 +1,6 @@
 # 0005. Lay out vault format version 1 as one encrypted payload with two key slots
 
-- Status: Accepted
+- Status: Accepted. The default Argon2id parameters are superseded by [0006](0006-raise-default-argon2id-memory.md).
 - Date: 2026-11-23
 - Deciders: @Tanque40
 

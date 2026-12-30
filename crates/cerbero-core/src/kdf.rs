@@ -48,9 +48,9 @@ pub struct KdfParams {
 }
 
 impl KdfParams {
-    /// Parameters for new vaults: 256 MiB, 3 iterations, 4 lanes.
+    /// Parameters for new vaults: 512 MiB, 3 iterations, 4 lanes.
     pub const DEFAULT: Self = Self {
-        memory_kib: 256 * 1024,
+        memory_kib: 512 * 1024,
         iterations: 3,
         lanes: 4,
     };
@@ -230,7 +230,7 @@ mod tests {
                 Err(KdfError::OutOfRange)
             );
         }
-        assert_eq!(KdfParams::new(262_144, 3, 4), Ok(KdfParams::DEFAULT));
+        assert_eq!(KdfParams::new(524_288, 3, 4), Ok(KdfParams::DEFAULT));
     }
 
     #[test]
@@ -268,7 +268,7 @@ mod tests {
         assert_eq!(shown, "MasterPassword([REDACTED])");
     }
 
-    /// Not a pass/fail benchmark: it prints the time that ADR 0005 asks the
+    /// Not a pass/fail benchmark: it prints the time that ADR 0006 asks the
     /// maintainers to measure. Run it in release mode:
     /// `cargo test --release -p cerbero-core -- --ignored --nocapture default_parameters`
     #[test]
