@@ -61,6 +61,8 @@ fn a_missing_or_unreadable_vault_is_reported_without_asking_for_a_password() {
         &["add", "login", "x"],
         &["edit", "x"],
         &["remove", "x"],
+        &["passwd"],
+        &["recover"],
     ] {
         for (path, message) in [(&missing, "there is no vault"), (&garbage, "this file")] {
             let mut args = args.to_vec();

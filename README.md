@@ -2,7 +2,7 @@
 
 Cerbero is a password and secrets vault for infrastructure administrators. It starts as a personal command-line tool for passwords, SSH keys and server credentials, and will grow into an end-to-end encrypted team vault. The server never sees plaintext.
 
-> **Status: early development.** The command-line tool can create a vault and add, show, list, change and remove credentials. It cannot change the master password or use the recovery key yet, and nothing has been released. Do not store real secrets in it.
+> **Status: early development.** The command-line tool can create a vault, add, show, list, change and remove credentials, change the master password and recover access with the recovery key. Nothing has been released. Do not store real secrets in it.
 
 ## Design at a glance
 
@@ -23,11 +23,15 @@ cerbero show vcenter-prod             # hides the password
 cerbero show vcenter-prod --reveal    # prints it
 cerbero edit vcenter-prod             # asks field by field, Enter keeps the current value
 cerbero remove vcenter-prod           # asks for confirmation
+cerbero passwd                        # change the master password
+cerbero recover                       # forgot it? choose a new one with the recovery key
 ```
 
-Every command except `init` asks for the master password, and nothing stays unlocked between commands. Secrets are never arguments: Cerbero asks for them in the terminal without showing them.
+Every command except `init` and `recover` asks for the master password, and nothing stays unlocked between commands. Secrets are never arguments: Cerbero asks for them in the terminal without showing them.
 
 The vault is `$XDG_DATA_HOME/cerbero/vault.cerbero`, or `~/.local/share/cerbero/vault.cerbero` if that variable is not set, on both Linux and macOS. Choose another file with `--vault` or the `CERBERO_VAULT` variable. The file is encrypted, so it is safe to copy it as a backup. Keep the recovery key somewhere else. Changing or removing a credential does not touch older copies, which still hold the old value, nor the password on the server itself.
+
+Changing the master password does not change the recovery key, and older copies of the vault still open with the old password. If someone may have both an old copy and its password, changing it is not enough: they can also decrypt later versions of that vault. Create a new vault and change the stored credentials on their servers ([ADR 0008](docs/decisions/0008-recover-and-change-master-password.md)).
 
 ## Build and check
 

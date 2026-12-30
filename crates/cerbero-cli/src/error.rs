@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Reasons for a command to fail, as shown to the user.
 
-use cerbero_core::{EntryError, HeaderError, OpenError, VaultError};
+use cerbero_core::{EntryError, HeaderError, OpenError, RecoveryKeyError, VaultError};
 use std::io;
 use std::path::PathBuf;
 use thiserror::Error;
@@ -30,10 +30,10 @@ pub enum Error {
     Output(io::Error),
     #[error("{0}")]
     Input(&'static str),
-    #[error("cancelled. No vault was created")]
-    InitCancelled,
     #[error("cancelled. Nothing was changed")]
     Cancelled,
+    #[error("no new master password was chosen. Nothing was changed")]
+    NoNewMasterPassword,
     #[error("the recovery key was not confirmed. No vault was created, so discard that key")]
     RecoveryKeyNotConfirmed,
     #[error("there is already an entry called {0}. Nothing was changed")]
@@ -48,6 +48,8 @@ pub enum Error {
     Header(#[from] HeaderError),
     #[error(transparent)]
     Open(#[from] OpenError),
+    #[error("{0}. Nothing was changed")]
+    RecoveryKey(#[from] RecoveryKeyError),
     #[error(transparent)]
     Vault(#[from] VaultError),
     #[error(transparent)]

@@ -34,6 +34,8 @@ pub fn run(args: Args) -> Result<(), Error> {
         Command::Edit { name } => edit(&path, &name),
         Command::Remove { name } => remove(&path, &name),
         Command::List => list(&path),
+        Command::Passwd => passwd(&path),
+        Command::Recover => recover(&path),
     }
 }
 
@@ -57,28 +59,32 @@ fn init(path: &Path) -> Result<(), Error> {
     print_line(&format!("Vault created at {}", path.display()))
 }
 
+/// Asks again after a mismatch or a rejected short password, so that `recover`
+/// does not make the user type the recovery key again.
 fn ask_new_master_password() -> Result<MasterPassword, Error> {
-    let password = terminal::ask_secret("New master password: ")?;
-    if password.is_empty() {
-        return Err(Error::Input("the master password cannot be empty"));
-    }
-    if password.chars().count() < RECOMMENDED_PASSWORD_LEN {
-        let answer = terminal::ask(&format!(
-            "This password has fewer than {RECOMMENDED_PASSWORD_LEN} characters. Whoever copies \
-             the vault file can try to guess it.\nSeveral random words are stronger and easier to \
-             remember. Use it anyway? [y/N] "
-        ))?;
-        if !is_yes(&answer) {
-            return Err(Error::InitCancelled);
+    for _ in 0..ATTEMPTS {
+        let password = terminal::ask_secret("New master password: ")?;
+        if password.is_empty() {
+            return Err(Error::Input(
+                "the master password cannot be empty. Nothing was changed",
+            ));
         }
+        if password.chars().count() < RECOMMENDED_PASSWORD_LEN {
+            let answer = terminal::ask(&format!(
+                "This password has fewer than {RECOMMENDED_PASSWORD_LEN} characters. Whoever \
+                 copies the vault file can try to guess it.\nSeveral random words are stronger \
+                 and easier to remember. Use it anyway? [y/N] "
+            ))?;
+            if !is_yes(&answer) {
+                continue;
+            }
+        }
+        if same(&password, &terminal::ask_secret("Repeat it: ")?) {
+            return Ok(MasterPassword::new(&password));
+        }
+        terminal::print("The passwords are different.\n")?;
     }
-    let repeated = terminal::ask_secret("Repeat it: ")?;
-    if !same(&password, &repeated) {
-        return Err(Error::Input(
-            "the passwords are different. No vault was created",
-        ));
-    }
-    Ok(MasterPassword::new(&password))
+    Err(Error::NoNewMasterPassword)
 }
 
 /// Shows the recovery key and checks that the user has it.
@@ -333,6 +339,63 @@ fn open(contents: &[u8]) -> Result<Vault, Error> {
     Ok(Vault::open_with_password(contents, &password)?)
 }
 
+fn passwd(path: &Path) -> Result<(), Error> {
+    let file = ExclusiveVault::lock(path)?;
+    let mut vault = open(&file.read()?)?;
+    replace_master_password(&file, &mut vault)
+}
+
+fn recover(path: &Path) -> Result<(), Error> {
+    let file = ExclusiveVault::lock(path)?;
+    let contents = file.read()?;
+    Vault::check_file(&contents)?;
+    let recovery_key = ask_recovery_key()?;
+    let mut vault = Vault::open_with_recovery_key(&contents, &recovery_key)?;
+    drop(recovery_key);
+    terminal::print("The recovery key is correct. Choose a new master password.\n")?;
+    replace_master_password(&file, &mut vault)
+}
+
+/// Asks again after a typing mistake, which the check symbol of the key reveals
+/// without trying to open the vault.
+fn ask_recovery_key() -> Result<RecoveryKey, Error> {
+    let mut attempt = 1;
+    loop {
+        let typed = terminal::ask_secret("Recovery key (hidden, you can paste it): ")?;
+        match RecoveryKey::from_text(typed.trim()) {
+            Ok(key) => return Ok(key),
+            Err(error) if attempt == ATTEMPTS || typed.is_empty() => return Err(error.into()),
+            Err(error) => terminal::print(&format!("Try again: {error}.\n"))?,
+        }
+        attempt += 1;
+    }
+}
+
+fn replace_master_password(file: &ExclusiveVault, vault: &mut Vault) -> Result<(), Error> {
+    let password = ask_new_master_password()?;
+    let params = at_least_default(vault.kdf_params())?;
+    vault.change_password(&password, params)?;
+    file.replace(&vault.save()?)?;
+    print_line(&format!(
+        "Master password changed. Revision {}. The recovery key is still the same.\n\
+         Older copies of the vault still open with the old password. If someone else may have \
+         a copy and that password, this change does not lock them out: create a new vault and \
+         change the stored passwords on their servers.",
+        vault.revision()
+    ))
+}
+
+/// Raises old parameters to the current default, and never lowers any of them.
+fn at_least_default(current: KdfParams) -> Result<KdfParams, Error> {
+    let default = KdfParams::DEFAULT;
+    let params = KdfParams::new(
+        current.memory_kib().max(default.memory_kib()),
+        current.iterations().max(default.iterations()),
+        current.lanes().max(default.lanes()),
+    );
+    params.map_err(|error| Error::Vault(error.into()))
+}
+
 fn kind_name(kind: EntryKind) -> &'static str {
     match kind {
         EntryKind::Login => "login",
@@ -371,5 +434,20 @@ fn print_line_of(parts: &[&str]) -> Result<(), Error> {
         // The reader has seen enough, as in `cerbero list | head -1`.
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
         result => result.map_err(Error::Output),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::at_least_default;
+    use cerbero_core::KdfParams;
+
+    #[test]
+    fn a_new_password_never_gets_weaker_parameters() {
+        let params = |memory, iterations, lanes| KdfParams::new(memory, iterations, lanes).unwrap();
+        let weak = params(64 * 1024, 2, 1);
+        assert_eq!(at_least_default(weak).unwrap(), KdfParams::DEFAULT);
+        let mixed = params(1024 * 1024, 2, 8);
+        assert_eq!(at_least_default(mixed).unwrap(), params(1024 * 1024, 3, 8));
     }
 }

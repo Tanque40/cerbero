@@ -23,14 +23,14 @@ Status: covers phase 1 and 2 (personal vault and CLI). Phase 3 (team server) add
 4. **Leaks through our own software.** Secrets in `Debug` output, panic messages, crash dumps or swap. *Defense:* redacted secret types, `zeroize` on drop, no `unwrap`/`panic` in library code. Swap and crash dumps are reduced, not eliminated (see below).
 5. **Compromised or malicious dependencies.** *Defense:* few dependencies, audited RustCrypto crates for primitives, `cargo deny` for advisories, licenses and sources, committed `Cargo.lock`, Dependabot updates reviewed by a person.
 6. **Compromised build or CI.** *Defense:* actions pinned by commit SHA, read-only workflow token, no credentials persisted in checkouts, `zizmor` audit of workflows. Signed releases and build provenance are planned before the first release.
-7. **Losing access** (forgotten password, lost device). *Defense:* recovery key ([ADR 0004](decisions/0004-recovery-key.md)) and 3-2-1 copies of the encrypted vault.
+7. **Losing access** (forgotten password, lost device). *Defense:* recovery key ([ADR 0004](decisions/0004-recovery-key.md)), used through `cerbero recover`, and 3-2-1 copies of the encrypted vault.
 
 ## Out of scope
 
 Cerbero cannot protect secrets from:
 
 - A machine already compromised by malware running as the user or as root (keyloggers, memory readers, a modified `cerbero` binary). Use dedicated admin workstations for the most sensitive credentials.
-- Someone who knows the master password or holds the recovery key.
+- Someone who knows the master password or holds the recovery key. If they also had a copy of the vault, changing the master password does not lock them out of later versions, because the data key stays the same ([ADR 0008](decisions/0008-recover-and-change-master-password.md)).
 - Physical attacks on unlocked, running machines (cold boot, DMA).
 - Weak master passwords chosen despite warnings. `cerbero init` warns below 15 characters, but does not forbid anything except an empty password. It does not estimate strength, so a long but predictable password gets no warning.
 - Side channels in hardware or the operating system beyond what the underlying crates mitigate.
