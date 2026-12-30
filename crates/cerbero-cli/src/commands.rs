@@ -19,7 +19,7 @@ use crate::vault_file::{self, ExclusiveVault, StagedFile};
 
 /// NIST SP 800-63B-4 asks for 15 characters when a password is the only factor.
 const RECOMMENDED_PASSWORD_LEN: usize = 15;
-const CONFIRMATION_ATTEMPTS: usize = 3;
+const ATTEMPTS: usize = 3;
 
 pub fn run(args: Args) -> Result<(), Error> {
     let path = match args.vault {
@@ -91,7 +91,7 @@ fn hand_over(recovery_key: &RecoveryKey) -> Result<(), Error> {
          file.\nIt also stays in the history of this window: close the window when you finish.\n\n",
     )?;
     let last_group = key.rsplit('-').next().unwrap_or(key);
-    for _ in 0..CONFIRMATION_ATTEMPTS {
+    for _ in 0..ATTEMPTS {
         let typed = terminal::ask("Type its last group to confirm that you have it: ")?;
         if same(&as_written(&typed), last_group) {
             return Ok(());
@@ -131,17 +131,33 @@ fn add(path: &Path, kind: Kind, name: &str) -> Result<(), Error> {
             entry.set_field(field, Visibility::Visible, value.as_bytes(), now)?;
         }
     }
-    let password = terminal::ask_secret("password (hidden): ")?;
-    if password.is_empty() {
-        return Err(Error::Input(
-            "the password cannot be empty. Nothing was saved",
-        ));
-    }
+    let password = ask_password_to_store()?;
     entry.set_field("password", Visibility::Secret, password.as_bytes(), now)?;
 
     vault.add_entry(entry)?;
     file.replace(&vault.save()?)?;
     print_line(&format!("Saved {name}. Revision {}.", vault.revision()))
+}
+
+/// Asks twice, because a typing mistake in hidden text would only be noticed
+/// when the password does not work. Asks again after a mismatch, so that the
+/// user keeps the fields already typed.
+fn ask_password_to_store() -> Result<Zeroizing<String>, Error> {
+    for _ in 0..ATTEMPTS {
+        let password = terminal::ask_secret("password (hidden): ")?;
+        if password.is_empty() {
+            return Err(Error::Input(
+                "the password cannot be empty. Nothing was saved",
+            ));
+        }
+        if same(&password, &terminal::ask_secret("repeat password: ")?) {
+            return Ok(password);
+        }
+        terminal::print("The passwords are different.\n")?;
+    }
+    Err(Error::Input(
+        "the passwords are different. Nothing was saved",
+    ))
 }
 
 fn show(path: &Path, name: &str, reveal: bool) -> Result<(), Error> {

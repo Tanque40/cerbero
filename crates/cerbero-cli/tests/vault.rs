@@ -236,9 +236,15 @@ fn a_credential_can_be_added_shown_and_listed() {
     // for the hidden prompt below can fail.
     let echoed = answer(&mut session, "username (Enter to skip): ", "admin");
     assert!(echoed.contains("vcenter.example"), "{echoed}");
-    answer(&mut session, "password (hidden): ", SECRET);
+    // A typing mistake is noticed, and both prompts come back.
+    answer(&mut session, "password (hidden): ", "synthetic-Secret 2");
+    let mut hidden = answer(&mut session, "repeat password: ", SECRET);
+    hidden += &answer(&mut session, "password (hidden): ", SECRET);
+    assert!(hidden.contains("are different"), "{hidden}");
+    hidden += &answer(&mut session, "repeat password: ", SECRET);
     let (code, shown) = finish(session);
     assert_eq!(code, 0, "{shown}");
+    assert!(!hidden.contains("synthetic-Secret"), "echoed: {hidden}");
     assert!(shown.contains("Saved vcenter-prod. Revision 2."), "{shown}");
     assert!(!shown.contains(SECRET), "the password was echoed: {shown}");
 
@@ -287,6 +293,17 @@ fn a_failed_add_leaves_the_vault_as_it_was() {
     answer(&mut session, "password (hidden): ", "");
     let (code, shown) = finish(session);
     assert!(code == 1 && shown.contains("cannot be empty"), "{shown}");
+
+    let mut session = fixture.start(&["add", "login", "new"], None);
+    answer(&mut session, "Master password: ", MASTER);
+    answer(&mut session, "host (Enter to skip): ", "");
+    answer(&mut session, "username (Enter to skip): ", "");
+    for _ in 0..3 {
+        answer(&mut session, "password (hidden): ", SECRET);
+        answer(&mut session, "repeat password: ", "mistyped");
+    }
+    let (code, shown) = finish(session);
+    assert!(code == 1 && shown.contains("Nothing was saved"), "{shown}");
 
     // The up arrow, which a terminal sends as an escape sequence.
     let mut session = fixture.start(&["add", "login", "new"], None);
@@ -352,6 +369,7 @@ fn saving_through_a_symbolic_link_keeps_the_link() {
     answer(&mut session, "host (Enter to skip): ", "");
     answer(&mut session, "username (Enter to skip): ", "");
     answer(&mut session, "password (hidden): ", SECRET);
+    answer(&mut session, "repeat password: ", SECRET);
     let (code, shown) = finish(session);
     assert_eq!(code, 0, "{shown}");
 

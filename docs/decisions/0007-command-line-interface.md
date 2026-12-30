@@ -27,7 +27,7 @@ The first commands (`init`, `add`, `show`, `list`) fix things that are expensive
 
 ## Decision
 
-- Commands are `cerbero init`, `add <kind> <name>`, `show <name> [--reveal]` and `list`. `add` accepts `login`, `rdp` and `console`; each asks for `host`, `username` and `password`. SSH keys get their own command later.
+- Commands are `cerbero init`, `add <kind> <name>`, `show <name> [--reveal]` and `list`. `add` accepts `login`, `rdp` and `console`; each asks for `host`, `username` and `password`, and asks for the password twice, because a mistake in hidden text would only be noticed when the password does not work. SSH keys get their own command later.
 - The CLI refuses to add a name that exists, although the format allows it. `show` prints every match.
 - The default vault is `cerbero/vault.cerbero` in `$XDG_DATA_HOME` or `~/.local/share`, also on macOS, and in `%LOCALAPPDATA%` on Windows. `--vault` and `CERBERO_VAULT` override it.
 - A save writes a temporary file in the same directory with permissions `0600`, flushes it to disk, renames it over the vault and flushes the directory. A crash leaves the old file or the new one, never a mix.
