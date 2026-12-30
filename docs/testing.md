@@ -15,7 +15,7 @@
 
 Add a dependency such as `proptest`, `tempfile` or `assert_cmd` as a `[dev-dependencies]` entry of the crate that needs it, when the first test uses it.
 
-## Required coverage before vault format 1
+## Required coverage for vault format 1
 
 - Open a vault with the master password, and with the recovery key alone.
 - Changing the master password keeps the recovery key valid.

@@ -10,7 +10,7 @@
 
 ## Options considered
 
-1. **512 MiB, t=3, p=4 (chosen).** About 0.57 seconds on the Mac, estimated from the measurement because the time grows in proportion to the memory. Each guess holds twice the memory for twice the time. In the container it takes 1.24 to 1.28 seconds.
+1. **512 MiB, t=3, p=4 (chosen).** 0.569 to 0.663 seconds on the Mac over five runs, four of them under 0.58. Each guess holds twice the memory for twice the time. In the container it takes 1.24 to 1.28 seconds.
 2. **Keep 256 MiB, t=3, p=4.** Faster, but gives up protection that the target considers affordable.
 3. **256 MiB, t=6, p=4.** About the same time as option 1 and suits machines with little memory, but only doubles the attacker's time. Memory is what limits guessing in parallel on graphics cards.
 
@@ -25,7 +25,7 @@ New vaults use 512 MiB, 3 iterations and 4 lanes. The writer minimum stays at 64
 
 ## Verification
 
-A unit test in `crates/cerbero-core/src/kdf.rs` fixes the default. The time is measured by hand, and must be confirmed on the Mac before `FORMAT_VERSION` becomes 1:
+A unit test in `crates/cerbero-core/src/kdf.rs` fixes the default. The time is measured by hand:
 
 ```sh
 cargo test --release -p cerbero-core --lib -- --ignored --nocapture default_parameters

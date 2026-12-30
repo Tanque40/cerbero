@@ -38,11 +38,9 @@ pub use recovery::{RecoveryKey, RecoveryKeyError};
 pub use secrecy::{ExposeSecret, SecretString};
 pub use vault::{OpenError, Vault, VaultError};
 
-/// Latest vault format version that is declared stable.
+/// Version of the vault format that this build reads and writes.
 ///
-/// Version 0 means "no stable format yet": this build already reads and writes
-/// files laid out as version 1, but they may still change and must not hold
-/// real secrets. It becomes 1 when every condition in
-/// `docs/format/vault-v1.md` is met, including measuring the default Argon2id
-/// parameters on the maintainers' machines.
-pub const FORMAT_VERSION: u16 = 0;
+/// Version 1 is stable: its layout and its test vectors never change, and every
+/// later version of Cerbero must open the vaults written by this one. See
+/// `docs/format/vault-v1.md`.
+pub const FORMAT_VERSION: u16 = 1;

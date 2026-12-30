@@ -1,6 +1,6 @@
 # Vault format, version 1
 
-- Status: Draft, implemented in `cerbero-core`. What is left before it is stable is confirming the time of the default Argon2id parameters on a maintainer's machine ([section 6](#6-argon2id-parameters)). The format is stable only when `cerbero_core::FORMAT_VERSION` is 1, its test vectors are committed and [ADR 0005](../decisions/0005-vault-format-v1.md) is accepted.
+- Status: Stable since 2026-12-29, implemented in `cerbero-core`. The layout and the test vectors never change again; anything that would change them needs a new version ([section 10](#10-extending-the-format)).
 - Decisions behind it: [ADR 0002](../decisions/0002-own-versioned-vault-format.md) (own versioned format), [ADR 0003](../decisions/0003-argon2id-and-xchacha20-poly1305.md) (Argon2id and XChaCha20-Poly1305), [ADR 0004](../decisions/0004-recovery-key.md) (recovery key), [ADR 0005](../decisions/0005-vault-format-v1.md) (the choices in this document), [ADR 0006](../decisions/0006-raise-default-argon2id-memory.md) (default Argon2id parameters).
 
 This document is the normative description of a Cerbero vault file. An implementation that follows it byte for byte must be able to open every vault that Cerbero writes. The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
@@ -192,7 +192,7 @@ where `slot_params` is every byte of the body before `wrap_nonce`. The slot AAD 
 
 - The reader bounds only stop a hostile file from making Cerbero allocate or compute without limit. They are not a security floor: lowering the parameters in a file changes the password KEK, so the unwrap fails.
 - The writer minimum is RFC 9106's second recommended option, the floor below which Cerbero will not create or rewrite a vault through its public API. Test vectors use smaller values through the crate-private function.
-- The default was chosen by measuring on a maintainer's Mac, with a target of 0.5 to 1 second ([ADR 0006](../decisions/0006-raise-default-argon2id-memory.md)). The estimate there is about 0.57 seconds, which must be confirmed before version 1 is declared stable. It takes about 1.26 seconds in the cloud development container, where `argon2` 0.6 computes the lanes one after another.
+- The default was chosen by measuring on a maintainer's Mac, with a target of 0.5 to 1 second ([ADR 0006](../decisions/0006-raise-default-argon2id-memory.md)). It takes 0.57 to 0.66 seconds there and about 1.26 seconds in the cloud development container, where `argon2` 0.6 computes the lanes one after another.
 - The CLI SHOULD offer to raise the parameters when it opens a vault whose parameters are below the current default, by rewriting the password slot ([section 8.3](#83-changing-the-master-password)).
 
 ## 7. Recovery key encoding
@@ -253,7 +253,7 @@ The data key never changes in version 1. Replacing it (for example after a suspe
 
 ## 11. Test vectors
 
-These must be committed under `crates/cerbero-core/tests/vectors/` and loaded by `tests/vectors.rs` before `FORMAT_VERSION` becomes 1. All secrets in them are synthetic.
+These are committed under `crates/cerbero-core/tests/vectors/` and never change. All secrets in them are synthetic.
 
 | File | Contents |
 | ---- | -------- |

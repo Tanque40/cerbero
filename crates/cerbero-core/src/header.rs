@@ -6,6 +6,7 @@
 
 use thiserror::Error;
 
+use crate::FORMAT_VERSION;
 use crate::aead::{NONCE_LEN, Nonce, TAG_LEN};
 use crate::bytes::Reader;
 use crate::kdf::{KdfError, KdfParams, SALT_LEN};
@@ -13,7 +14,6 @@ use crate::keys::WRAPPED_KEY_LEN;
 use crate::payload::{MAX_PLAINTEXT_LEN, PADDING_BLOCK};
 
 const MAGIC: [u8; 8] = *b"CERBERO\0";
-const LAYOUT_VERSION: u16 = 1;
 const FLAGS: u16 = 0;
 const AEAD_XCHACHA20_POLY1305: u16 = 1;
 const KDF_ARGON2ID: u16 = 1;
@@ -135,7 +135,7 @@ impl Header {
         if raw.magic != MAGIC {
             return Err(HeaderError::NotAVault);
         }
-        if raw.version != LAYOUT_VERSION {
+        if raw.version != FORMAT_VERSION {
             return Err(HeaderError::UnsupportedVersion(raw.version));
         }
         if raw.flags != FLAGS {
@@ -275,7 +275,7 @@ pub(crate) fn recovery_slot_aad(vault_id: VaultId) -> Vec<u8> {
 fn fixed_prefix(vault_id: VaultId) -> Vec<u8> {
     let mut out = Vec::with_capacity(HEADER_LEN);
     out.extend(MAGIC);
-    out.extend(LAYOUT_VERSION.to_le_bytes());
+    out.extend(FORMAT_VERSION.to_le_bytes());
     out.extend(FLAGS.to_le_bytes());
     out.extend(vault_id.0);
     out.extend(AEAD_XCHACHA20_POLY1305.to_le_bytes());
