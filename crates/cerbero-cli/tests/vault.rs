@@ -1,0 +1,399 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! End-to-end tests of the commands that ask questions. Each one runs the real
+//! `cerbero` binary in a pseudo-terminal. Every secret here is synthetic.
+#![cfg(unix)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "the helpers are not marked as tests, but only tests call them"
+)]
+
+use cerbero_core::{
+    Entry, EntryKind, KdfParams, MasterPassword, RecoveryKey, SecretString, Vault, Visibility,
+};
+use rexpect::process::WaitStatus;
+use rexpect::session::{PtySession, spawn_command};
+use std::fs::{self, File, Permissions};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use tempfile::TempDir;
+
+const MASTER: &str = "synthetic master password";
+const SECRET: &str = "synthetic-Secret 1";
+const TIMEOUT_MS: u64 = 60_000;
+
+/// A directory with a vault that has the cheapest parameters allowed.
+struct Fixture {
+    directory: TempDir,
+}
+
+impl Fixture {
+    fn empty_directory() -> Self {
+        Self {
+            directory: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn with_entries(entries: Vec<Entry>) -> Self {
+        let fixture = Self::empty_directory();
+        let params = KdfParams::new(64 * 1024, 2, 1).unwrap();
+        let (mut vault, _) = Vault::create(&MasterPassword::new(MASTER), params).unwrap();
+        for entry in entries {
+            vault.add_entry(entry).unwrap();
+        }
+        fs::write(fixture.vault(), vault.save().unwrap()).unwrap();
+        fixture
+    }
+
+    fn vault(&self) -> PathBuf {
+        self.directory.path().join("test.cerbero")
+    }
+
+    fn open(&self) -> Vault {
+        open(&self.vault(), MASTER)
+    }
+
+    /// Starts `cerbero` on this vault, and optionally sends its stdout to a file.
+    fn start(&self, args: &[&str], stdout: Option<&Path>) -> PtySession {
+        // `rexpect` turns the echo of the terminal off, which would hide a
+        // password prompt that shows what is typed. Turn it on again first.
+        let mut command = Command::new("sh");
+        let script = if let Some(path) = stdout {
+            command.env("STDOUT_FILE", path);
+            r#"stty echo && exec "$0" "$@" > "$STDOUT_FILE""#
+        } else {
+            r#"stty echo && exec "$0" "$@""#
+        };
+        command
+            .args(["-c", script, env!("CARGO_BIN_EXE_cerbero")])
+            .args(args)
+            .env("CERBERO_VAULT", self.vault());
+        spawn_command(command, Some(TIMEOUT_MS)).unwrap()
+    }
+
+    /// Runs a command that only asks for the master password. Returns its exit
+    /// code and everything that the terminal showed.
+    fn run(&self, args: &[&str], password: &str) -> (i32, String) {
+        let mut session = self.start(args, None);
+        let mut shown = answer(&mut session, "Master password: ", password);
+        let (code, rest) = finish(session);
+        shown.push_str(&rest);
+        (code, shown)
+    }
+}
+
+fn open(path: &Path, password: &str) -> Vault {
+    Vault::open_with_password(&fs::read(path).unwrap(), &MasterPassword::new(password)).unwrap()
+}
+
+/// Waits for a prompt and answers it. Returns what was shown before the prompt.
+fn answer(session: &mut PtySession, prompt: &str, text: &str) -> String {
+    let before = session.exp_string(prompt).unwrap();
+    session.send_line(text).unwrap();
+    before
+}
+
+fn finish(mut session: PtySession) -> (i32, String) {
+    let shown = session.exp_eof().unwrap();
+    match session.process().wait().unwrap() {
+        WaitStatus::Exited(_, code) => (code, shown),
+        other => panic!("unexpected end {other:?}: {shown}"),
+    }
+}
+
+fn entry(kind: EntryKind, name: &str, fields: &[(&str, Visibility, &[u8])]) -> Entry {
+    let mut entry = Entry::new(kind, name, 1_000).unwrap();
+    for (name, visibility, value) in fields {
+        entry.set_field(name, *visibility, value, 1_000).unwrap();
+    }
+    entry
+}
+
+fn login(name: &str) -> Entry {
+    let secret = SECRET.as_bytes();
+    entry(
+        EntryKind::Login,
+        name,
+        &[
+            ("host", Visibility::Visible, b"host.example"),
+            ("password", Visibility::Secret, secret),
+        ],
+    )
+}
+
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+fn files_in(directory: &Path) -> usize {
+    fs::read_dir(directory).unwrap().count()
+}
+
+/// Answers `init` up to the recovery key and returns the key.
+fn init_until_recovery_key(session: &mut PtySession) -> SecretString {
+    let mut shown = answer(session, "New master password: ", MASTER);
+    shown.push_str(&answer(session, "Repeat it: ", MASTER));
+    let (before, key) = session
+        .exp_regex(r"([0-9A-Z]{4}-){12}[0-9A-Z]{4}[0-9A-Z*~$=]")
+        .unwrap();
+    shown.push_str(&before);
+    assert!(!shown.contains(MASTER), "the password was echoed: {shown}");
+    SecretString::from(key)
+}
+
+#[test]
+fn init_creates_a_vault_that_both_keys_open() {
+    use cerbero_core::ExposeSecret;
+
+    let fixture = Fixture::empty_directory();
+    let path = fixture.directory.path().join("new/dir/vault.cerbero");
+    let stdout = fixture.directory.path().join("stdout");
+    let mut session = fixture.start(&["init", "--vault", path.to_str().unwrap()], Some(&stdout));
+    let key = init_until_recovery_key(&mut session);
+    let key = key.expose_secret();
+
+    let prompt = "confirm that you have it: ";
+    answer(&mut session, prompt, "wrong");
+    assert!(!path.exists(), "the vault exists before the confirmation");
+    // Lower case is accepted, as when the key is typed to recover.
+    let last_group = key.rsplit('-').next().unwrap().to_lowercase();
+    answer(&mut session, prompt, &last_group);
+    assert_eq!(finish(session).0, 0);
+
+    let vault = open(&path, MASTER);
+    assert_eq!((vault.revision(), vault.entries().len()), (1, 0));
+    assert_eq!(vault.kdf_params(), KdfParams::DEFAULT);
+    let recovery_key = RecoveryKey::from_text(key).unwrap();
+    assert!(Vault::open_with_recovery_key(&fs::read(&path).unwrap(), &recovery_key).is_ok());
+
+    assert_eq!(mode(&path), 0o600);
+    assert_eq!(mode(path.parent().unwrap()), 0o700);
+    assert_eq!(files_in(path.parent().unwrap()), 1);
+    // Redirecting the output must not write the recovery key to a file.
+    let stdout = fs::read_to_string(stdout).unwrap();
+    assert!(stdout.starts_with("Vault created at "), "{stdout}");
+    assert!(!stdout.contains(&key[..9]));
+}
+
+#[test]
+fn init_without_confirming_the_recovery_key_creates_nothing() {
+    let fixture = Fixture::empty_directory();
+    let mut session = fixture.start(&["init"], None);
+    init_until_recovery_key(&mut session);
+    for _ in 0..3 {
+        answer(&mut session, "confirm that you have it: ", "wrong");
+    }
+    let (code, shown) = finish(session);
+    assert_eq!(code, 1);
+    assert!(shown.contains("No vault was created"), "{shown}");
+    assert_eq!(files_in(fixture.directory.path()), 0);
+}
+
+#[test]
+fn init_never_replaces_a_file() {
+    let fixture = Fixture::with_entries(vec![login("kept")]);
+    let before = fs::read(fixture.vault()).unwrap();
+    let (code, shown) = finish(fixture.start(&["init"], None));
+    assert_eq!(code, 1);
+    assert!(shown.contains("there is already a file"), "{shown}");
+    assert_eq!(fs::read(fixture.vault()).unwrap(), before);
+}
+
+#[test]
+fn init_rejects_empty_and_mistyped_passwords_and_warns_about_short_ones() {
+    let fixture = Fixture::empty_directory();
+
+    let mut session = fixture.start(&["init"], None);
+    answer(&mut session, "New master password: ", "");
+    let (code, shown) = finish(session);
+    assert!(code == 1 && shown.contains("cannot be empty"), "{shown}");
+
+    let mut session = fixture.start(&["init"], None);
+    answer(&mut session, "New master password: ", MASTER);
+    answer(&mut session, "Repeat it: ", "another synthetic password");
+    let (code, shown) = finish(session);
+    assert!(code == 1 && shown.contains("are different"), "{shown}");
+
+    let mut session = fixture.start(&["init"], None);
+    answer(&mut session, "New master password: ", "short");
+    answer(&mut session, "Use it anyway? [y/N] ", "");
+    let (code, shown) = finish(session);
+    assert!(code == 1 && shown.contains("cancelled"), "{shown}");
+
+    assert_eq!(files_in(fixture.directory.path()), 0);
+}
+
+#[test]
+fn a_credential_can_be_added_shown_and_listed() {
+    let fixture = Fixture::with_entries(vec![login("a-login")]);
+    fs::set_permissions(fixture.vault(), Permissions::from_mode(0o644)).unwrap();
+
+    let mut session = fixture.start(&["add", "console", "vcenter-prod"], None);
+    answer(&mut session, "Master password: ", MASTER);
+    answer(&mut session, "host (Enter to skip): ", " vcenter.example ");
+    // What is typed at a visible prompt is echoed. This proves that the check
+    // for the hidden prompt below can fail.
+    let echoed = answer(&mut session, "username (Enter to skip): ", "admin");
+    assert!(echoed.contains("vcenter.example"), "{echoed}");
+    // A typing mistake is noticed, and both prompts come back.
+    answer(&mut session, "password (hidden): ", "synthetic-Secret 2");
+    let mut hidden = answer(&mut session, "repeat password: ", SECRET);
+    hidden += &answer(&mut session, "password (hidden): ", SECRET);
+    assert!(hidden.contains("are different"), "{hidden}");
+    hidden += &answer(&mut session, "repeat password: ", SECRET);
+    let (code, shown) = finish(session);
+    assert_eq!(code, 0, "{shown}");
+    assert!(!hidden.contains("synthetic-Secret"), "echoed: {hidden}");
+    assert!(shown.contains("Saved vcenter-prod. Revision 2."), "{shown}");
+    assert!(!shown.contains(SECRET), "the password was echoed: {shown}");
+
+    let vault = fixture.open();
+    let saved = &vault.entries()[1];
+    assert_eq!(saved.kind(), EntryKind::HypervisorConsole);
+    let field = |name| saved.field(name).unwrap();
+    assert_eq!(field("host").expose_value(), b"vcenter.example");
+    assert_eq!(field("password").expose_value(), SECRET.as_bytes());
+    assert_eq!(field("password").visibility(), Visibility::Secret);
+    assert_eq!(mode(&fixture.vault()), 0o600);
+
+    let (code, shown) = fixture.run(&["show", "vcenter-prod"], MASTER);
+    assert_eq!(code, 0);
+    assert!(shown.contains("vcenter-prod (console)"), "{shown}");
+    assert!(shown.contains("username  admin"), "{shown}");
+    assert!(shown.contains("password  [hidden"), "{shown}");
+    assert!(!shown.contains(SECRET) && !shown.contains(MASTER));
+
+    let (code, shown) = fixture.run(&["show", "vcenter-prod", "--reveal"], MASTER);
+    assert_eq!(code, 0);
+    assert!(shown.contains(&format!("password  {SECRET}")), "{shown}");
+
+    let (code, shown) = fixture.run(&["list"], MASTER);
+    assert_eq!(code, 0);
+    let first = shown.find("login    a-login       host.example").unwrap();
+    let second = shown
+        .find("console  vcenter-prod  vcenter.example")
+        .unwrap();
+    assert!(first < second, "{shown}");
+    assert!(!shown.contains(SECRET));
+}
+
+#[test]
+fn a_failed_add_leaves_the_vault_as_it_was() {
+    let fixture = Fixture::with_entries(vec![login("taken")]);
+    let before = fs::read(fixture.vault()).unwrap();
+
+    let (code, shown) = fixture.run(&["add", "login", "taken"], MASTER);
+    assert!(code == 1 && shown.contains("already an entry"), "{shown}");
+
+    let mut session = fixture.start(&["add", "login", "new"], None);
+    answer(&mut session, "Master password: ", MASTER);
+    answer(&mut session, "host (Enter to skip): ", "");
+    answer(&mut session, "username (Enter to skip): ", "");
+    answer(&mut session, "password (hidden): ", "");
+    let (code, shown) = finish(session);
+    assert!(code == 1 && shown.contains("cannot be empty"), "{shown}");
+
+    let mut session = fixture.start(&["add", "login", "new"], None);
+    answer(&mut session, "Master password: ", MASTER);
+    answer(&mut session, "host (Enter to skip): ", "");
+    answer(&mut session, "username (Enter to skip): ", "");
+    for _ in 0..3 {
+        answer(&mut session, "password (hidden): ", SECRET);
+        answer(&mut session, "repeat password: ", "mistyped");
+    }
+    let (code, shown) = finish(session);
+    assert!(code == 1 && shown.contains("Nothing was saved"), "{shown}");
+
+    // The up arrow, which a terminal sends as an escape sequence.
+    let mut session = fixture.start(&["add", "login", "new"], None);
+    answer(&mut session, "Master password: ", MASTER);
+    answer(&mut session, "host (Enter to skip): ", "host\u{1b}[A");
+    let (code, shown) = finish(session);
+    assert!(code == 1 && shown.contains("control character"), "{shown}");
+
+    assert_eq!(fs::read(fixture.vault()).unwrap(), before);
+}
+
+#[test]
+fn a_wrong_password_and_an_unknown_name_fail() {
+    let fixture = Fixture::with_entries(vec![login("known")]);
+    let (code, shown) = fixture.run(&["show", "known", "--reveal"], "wrong");
+    assert!(code == 1 && shown.contains("wrong password"), "{shown}");
+    assert!(!shown.contains(SECRET));
+
+    let (code, shown) = fixture.run(&["show", "unknown"], MASTER);
+    assert!(code == 1 && shown.contains("no entry called"), "{shown}");
+}
+
+#[test]
+fn stored_control_characters_never_reach_the_terminal() {
+    let hostile = "\u{1b}]0;owned\u{7}";
+    let fixture = Fixture::with_entries(vec![entry(
+        EntryKind::SecureNote,
+        "note",
+        &[
+            ("host", Visibility::Visible, hostile.as_bytes()),
+            ("binary", Visibility::Secret, &[0xFF, 0x1B]),
+        ],
+    )]);
+    for args in [&["list"][..], &["show", "note", "--reveal"]] {
+        let (code, shown) = fixture.run(args, MASTER);
+        assert_eq!(code, 0);
+        assert!(!shown.contains(hostile), "{shown:?}");
+        assert!(shown.contains(r"\u{1b}]0;owned"), "{shown:?}");
+    }
+}
+
+#[test]
+fn only_one_command_at_a_time_can_change_a_vault() {
+    let fixture = Fixture::with_entries(vec![login("kept")]);
+    let lock = File::create(fixture.directory.path().join("test.cerbero.lock")).unwrap();
+    lock.lock().unwrap();
+    let (code, shown) = finish(fixture.start(&["add", "login", "new"], None));
+    assert!(code == 1 && shown.contains("another cerbero"), "{shown}");
+
+    // Reading does not need the lock, because a save replaces the file whole.
+    assert_eq!(fixture.run(&["list"], MASTER).0, 0);
+}
+
+#[test]
+fn saving_through_a_symbolic_link_keeps_the_link() {
+    let fixture = Fixture::with_entries(Vec::new());
+    let target = fixture.directory.path().join("target.cerbero");
+    fs::rename(fixture.vault(), &target).unwrap();
+    std::os::unix::fs::symlink(&target, fixture.vault()).unwrap();
+
+    let mut session = fixture.start(&["add", "rdp", "new"], None);
+    answer(&mut session, "Master password: ", MASTER);
+    answer(&mut session, "host (Enter to skip): ", "");
+    answer(&mut session, "username (Enter to skip): ", "");
+    answer(&mut session, "password (hidden): ", SECRET);
+    answer(&mut session, "repeat password: ", SECRET);
+    let (code, shown) = finish(session);
+    assert_eq!(code, 0, "{shown}");
+
+    assert!(fixture.vault().is_symlink());
+    assert_eq!(open(&target, MASTER).entries()[0].name(), "new");
+}
+
+#[test]
+fn the_default_vault_is_in_the_user_data_directory() {
+    let home = tempfile::tempdir().unwrap();
+    for (xdg, expected) in [
+        (None, ".local/share/cerbero/vault.cerbero"),
+        (Some(home.path().join("xdg")), "xdg/cerbero/vault.cerbero"),
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cerbero"));
+        command.arg("list").env("HOME", home.path());
+        command
+            .env_remove("CERBERO_VAULT")
+            .env_remove("XDG_DATA_HOME");
+        if let Some(xdg) = xdg {
+            command.env("XDG_DATA_HOME", xdg);
+        }
+        let stderr = String::from_utf8(command.output().unwrap().stderr).unwrap();
+        let expected = home.path().join(expected);
+        assert!(stderr.contains(expected.to_str().unwrap()), "{stderr}");
+    }
+}

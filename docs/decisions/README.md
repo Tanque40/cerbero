@@ -20,3 +20,4 @@ Do not rewrite an accepted record to change the decision. Write a new record, se
 | [0004](0004-recovery-key.md) | Provide a recovery key from the first version | Accepted |
 | [0005](0005-vault-format-v1.md) | Lay out vault format version 1 as one encrypted payload with two key slots | Accepted; default Argon2id parameters superseded by 0006 |
 | [0006](0006-raise-default-argon2id-memory.md) | Raise the default Argon2id memory to 512 MiB | Accepted |
+| [0007](0007-command-line-interface.md) | Ask for secrets in the terminal and replace the vault file atomically | Accepted |

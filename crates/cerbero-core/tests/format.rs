@@ -327,3 +327,13 @@ proptest! {
         prop_assert_eq!((file.len() - HEADER_LEN - 16) % 4096, 0);
     }
 }
+
+#[test]
+fn a_file_can_be_checked_without_a_key() {
+    let password = MasterPassword::new("synthetic");
+    let params = KdfParams::new(64 * 1024, 2, 1).unwrap();
+    let file = Vault::create(&password, params).unwrap().0.save().unwrap();
+    assert_eq!(Vault::check_file(&file), Ok(()));
+    assert!(Vault::check_file(&file[..file.len() - 1]).is_err());
+    assert!(Vault::check_file(b"not a vault").is_err());
+}
