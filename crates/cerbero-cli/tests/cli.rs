@@ -55,7 +55,13 @@ fn a_missing_or_unreadable_vault_is_reported_without_asking_for_a_password() {
     let garbage = directory.path().join("garbage.cerbero");
     std::fs::write(&garbage, "not a vault").unwrap();
 
-    for args in [&["list"][..], &["show", "x"], &["add", "login", "x"]] {
+    for args in [
+        &["list"][..],
+        &["show", "x"],
+        &["add", "login", "x"],
+        &["edit", "x"],
+        &["remove", "x"],
+    ] {
         for (path, message) in [(&missing, "there is no vault"), (&garbage, "this file")] {
             let mut args = args.to_vec();
             args.extend(["--vault", path.to_str().unwrap()]);

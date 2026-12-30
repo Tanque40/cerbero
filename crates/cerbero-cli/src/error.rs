@@ -32,12 +32,18 @@ pub enum Error {
     Input(&'static str),
     #[error("cancelled. No vault was created")]
     InitCancelled,
+    #[error("cancelled. Nothing was changed")]
+    Cancelled,
     #[error("the recovery key was not confirmed. No vault was created, so discard that key")]
     RecoveryKeyNotConfirmed,
     #[error("there is already an entry called {0}. Nothing was changed")]
     NameTaken(String),
     #[error("there is no entry called {0}. See the names with `cerbero list`")]
     NoEntry(String),
+    #[error("there are several entries called {0}. Nothing was changed")]
+    AmbiguousName(String),
+    #[error("{0} is not a login, rdp or console credential, so it cannot be edited yet")]
+    NotEditable(String),
     #[error("this file cannot be opened: {0}")]
     Header(#[from] HeaderError),
     #[error(transparent)]

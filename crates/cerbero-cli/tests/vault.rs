@@ -316,6 +316,117 @@ fn a_failed_add_leaves_the_vault_as_it_was() {
 }
 
 #[test]
+fn edit_changes_only_what_was_answered() {
+    let fixture = Fixture::with_entries(vec![login("other"), login("server")]);
+
+    let mut session = fixture.start(&["edit", "server"], None);
+    answer(&mut session, "Master password: ", MASTER);
+    // Keep the host, add a user name and replace the password.
+    answer(
+        &mut session,
+        "host [host.example] (Enter to keep, - to remove): ",
+        "",
+    );
+    answer(&mut session, "username (Enter to skip): ", "admin");
+    answer(&mut session, "Enter to keep): ", "synthetic-Secret 2");
+    answer(&mut session, "repeat password: ", "synthetic-Secret 2");
+    let (code, shown) = finish(session);
+    assert_eq!(code, 0, "{shown}");
+    assert!(shown.contains("Saved server. Revision 2."), "{shown}");
+    assert!(!shown.contains("synthetic-Secret"), "{shown}");
+
+    let vault = fixture.open();
+    let [other, server] = vault.entries() else {
+        panic!("the vault should have two entries");
+    };
+    let value = |entry: &Entry, name| entry.field(name).map(|f| f.expose_value().to_vec());
+    assert_eq!(value(server, "host").unwrap(), b"host.example");
+    assert_eq!(value(server, "username").unwrap(), b"admin");
+    assert_eq!(value(server, "password").unwrap(), b"synthetic-Secret 2");
+    assert!(server.modified() > server.created());
+    assert_eq!(value(other, "password").unwrap(), SECRET.as_bytes());
+    assert_eq!(other.modified(), 1_000);
+
+    // Remove the host and keep the password.
+    let mut session = fixture.start(&["edit", "server"], None);
+    answer(&mut session, "Master password: ", MASTER);
+    answer(&mut session, "- to remove): ", "-");
+    answer(&mut session, "username [admin]", "");
+    answer(&mut session, "new password", "");
+    assert_eq!(finish(session).0, 0);
+    let vault = fixture.open();
+    assert!(value(&vault.entries()[1], "host").is_none());
+    assert_eq!(
+        value(&vault.entries()[1], "password").unwrap(),
+        b"synthetic-Secret 2"
+    );
+}
+
+#[test]
+fn edit_without_answers_does_not_write_the_vault() {
+    let fixture = Fixture::with_entries(vec![login("server")]);
+    let before = fs::read(fixture.vault()).unwrap();
+    let mut session = fixture.start(&["edit", "server"], None);
+    answer(&mut session, "Master password: ", MASTER);
+    answer(&mut session, "host [", "");
+    answer(&mut session, "username", "");
+    answer(&mut session, "new password", "");
+    let (code, shown) = finish(session);
+    assert!(
+        code == 0 && shown.contains("Nothing was changed"),
+        "{shown}"
+    );
+    assert_eq!(fs::read(fixture.vault()).unwrap(), before);
+}
+
+#[test]
+fn remove_asks_first_and_removes_one_entry() {
+    let fixture = Fixture::with_entries(vec![login("kept"), login("old")]);
+    let before = fs::read(fixture.vault()).unwrap();
+
+    let mut session = fixture.start(&["remove", "old"], None);
+    answer(&mut session, "Master password: ", MASTER);
+    answer(
+        &mut session,
+        "Remove old (login)? This cannot be undone. [y/N] ",
+        "",
+    );
+    let (code, shown) = finish(session);
+    assert!(code == 1 && shown.contains("cancelled"), "{shown}");
+    assert_eq!(fs::read(fixture.vault()).unwrap(), before);
+
+    let mut session = fixture.start(&["remove", "old"], None);
+    answer(&mut session, "Master password: ", MASTER);
+    answer(&mut session, "[y/N] ", "y");
+    let (code, shown) = finish(session);
+    assert!(
+        code == 0 && shown.contains("Removed old. Revision 2."),
+        "{shown}"
+    );
+    let vault = fixture.open();
+    assert_eq!(vault.entries().len(), 1);
+    assert_eq!(vault.entries()[0].name(), "kept");
+}
+
+#[test]
+fn edit_and_remove_refuse_an_entry_they_cannot_identify_or_handle() {
+    let note = entry(EntryKind::SecureNote, "note", &[]);
+    let fixture = Fixture::with_entries(vec![login("twice"), login("twice"), note]);
+    let before = fs::read(fixture.vault()).unwrap();
+    for (args, message) in [
+        (["edit", "twice"], "several entries"),
+        (["remove", "twice"], "several entries"),
+        (["edit", "unknown"], "no entry called"),
+        (["remove", "unknown"], "no entry called"),
+        (["edit", "note"], "cannot be edited yet"),
+    ] {
+        let (code, shown) = fixture.run(&args, MASTER);
+        assert!(code == 1 && shown.contains(message), "{args:?}: {shown}");
+    }
+    assert_eq!(fs::read(fixture.vault()).unwrap(), before);
+}
+
+#[test]
 fn a_wrong_password_and_an_unknown_name_fail() {
     let fixture = Fixture::with_entries(vec![login("known")]);
     let (code, shown) = fixture.run(&["show", "known", "--reveal"], "wrong");
