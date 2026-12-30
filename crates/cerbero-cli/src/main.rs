@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `cerbero` command-line interface.
 
+mod args;
+mod commands;
+mod error;
+mod terminal;
+mod text;
+mod vault_file;
+
+use clap::Parser;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    if let Some("--version" | "-V") = std::env::args().nth(1).as_deref() {
-        println!(
-            "cerbero {} (vault format {})",
-            env!("CARGO_PKG_VERSION"),
-            cerbero_core::FORMAT_VERSION
-        );
-        ExitCode::SUCCESS
-    } else {
-        eprintln!("cerbero: no commands yet. Try `cerbero --version`.");
-        ExitCode::from(2)
+    // Clap prints usage errors itself and exits with code 2.
+    match commands::run(args::Args::parse()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("cerbero: {error}");
+            ExitCode::FAILURE
+        }
     }
 }

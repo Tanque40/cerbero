@@ -19,7 +19,7 @@ Status: covers phase 1 and 2 (personal vault and CLI). Phase 3 (team server) add
 
 1. **Someone who obtains the encrypted vault file** (stolen laptop, backup, cloud sync, misdirected copy). They must learn nothing except approximate size and format version, and offline guessing of the master password must be expensive. *Defense:* Argon2id with stored, raisable parameters; XChaCha20-Poly1305 with random nonces; authenticated header ([ADR 0002](decisions/0002-own-versioned-vault-format.md), [ADR 0003](decisions/0003-argon2id-and-xchacha20-poly1305.md)).
 2. **Someone who modifies the vault file.** Any change must be detected before any plaintext is used. *Defense:* authenticated encryption over entries and header; reject unknown versions and algorithms; no partial decryption output.
-3. **Other unprivileged processes and users on the same machine.** They must not read secrets from command-line arguments, environment variables, temporary files, logs or shell history. *Defense:* secrets only from the terminal without echo or from the vault; no secrets in arguments, environment, logs or error messages; restrictive file permissions on the vault ([rules](languages/rust.md#secret-material)).
+3. **Other unprivileged processes and users on the same machine.** They must not read secrets from command-line arguments, environment variables, temporary files, logs or shell history. *Defense:* secrets only from the terminal without echo or from the vault; no secrets in arguments, environment, logs or error messages; restrictive file permissions on the vault ([rules](languages/rust.md#secret-material)). Prompts and the recovery key go to the terminal itself, so redirecting the output does not write them to a file.
 4. **Leaks through our own software.** Secrets in `Debug` output, panic messages, crash dumps or swap. *Defense:* redacted secret types, `zeroize` on drop, no `unwrap`/`panic` in library code. Swap and crash dumps are reduced, not eliminated (see below).
 5. **Compromised or malicious dependencies.** *Defense:* few dependencies, audited RustCrypto crates for primitives, `cargo deny` for advisories, licenses and sources, committed `Cargo.lock`, Dependabot updates reviewed by a person.
 6. **Compromised build or CI.** *Defense:* actions pinned by commit SHA, read-only workflow token, no credentials persisted in checkouts, `zizmor` audit of workflows. Signed releases and build provenance are planned before the first release.
@@ -32,7 +32,7 @@ Cerbero cannot protect secrets from:
 - A machine already compromised by malware running as the user or as root (keyloggers, memory readers, a modified `cerbero` binary). Use dedicated admin workstations for the most sensitive credentials.
 - Someone who knows the master password or holds the recovery key.
 - Physical attacks on unlocked, running machines (cold boot, DMA).
-- Weak master passwords chosen despite warnings. Cerbero will estimate strength and warn, but does not forbid.
+- Weak master passwords chosen despite warnings. `cerbero init` warns below 15 characters, but does not forbid anything except an empty password. It does not estimate strength, so a long but predictable password gets no warning.
 - Side channels in hardware or the operating system beyond what the underlying crates mitigate.
 
 ## Trust boundaries (phase 1 and 2)
@@ -55,4 +55,4 @@ Handing a credential to `ssh`, an RDP client or the clipboard crosses a boundary
 
 - Clipboard exposure and timeout policy.
 - Whether to lock memory pages (`mlock`) and disable core dumps on supported platforms.
-- File locking and safe atomic writes for concurrent access to one vault.
+- How to wipe the copies that `rpassword` leaves in memory. Its buffer grows while the user types, so pieces of a typed secret stay in freed memory until the command ends ([ADR 0007](decisions/0007-command-line-interface.md)).

@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! End-to-end tests that run the real `cerbero` binary.
-//!
-//! Planned here (see `docs/testing.md`): create a vault in a temporary
-//! directory, add and read entries, and check that no secret ever reaches
-//! stdout or stderr.
+//! End-to-end tests of what the real `cerbero` binary does without a terminal.
+//! The commands that ask questions are in `vault.rs`.
 
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 #[allow(
     clippy::expect_used,
@@ -14,6 +11,8 @@ use std::process::{Command, Output};
 fn cerbero(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_cerbero"))
         .args(args)
+        .env_remove("CERBERO_VAULT")
+        .stdin(Stdio::null())
         .output()
         .expect("the cerbero binary should start")
 }
@@ -34,8 +33,37 @@ fn version_prints_program_and_format_versions() {
 }
 
 #[test]
-fn unknown_command_fails_with_usage_error() {
-    let out = cerbero(&["no-such-command"]);
-    assert_eq!(out.status.code(), Some(2));
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+fn wrong_usage_fails_with_exit_code_2() {
+    for args in [
+        &[][..],
+        &["no-such-command"],
+        &["add", "login"],
+        &["add", "no-such-kind", "name"],
+        &["add", "login", " name"],
+        &["show"],
+    ] {
+        let out = cerbero(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "", "{args:?}");
+    }
+}
+
+#[test]
+fn a_missing_or_unreadable_vault_is_reported_without_asking_for_a_password() {
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("missing.cerbero");
+    let garbage = directory.path().join("garbage.cerbero");
+    std::fs::write(&garbage, "not a vault").unwrap();
+
+    for args in [&["list"][..], &["show", "x"], &["add", "login", "x"]] {
+        for (path, message) in [(&missing, "there is no vault"), (&garbage, "this file")] {
+            let mut args = args.to_vec();
+            args.extend(["--vault", path.to_str().unwrap()]);
+            let out = cerbero(&args);
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(out.status.code(), Some(1), "{args:?}");
+            assert!(stderr.contains(message), "{args:?}: {stderr}");
+        }
+    }
+    assert!(!missing.exists());
 }

@@ -33,10 +33,12 @@ recovery key (random, shown once) ─────────▶ recovery KEK �
 
 ## Data flow: opening a vault and using an entry
 
-1. The CLI reads the vault file into memory and the master password from the terminal without echo.
+1. The CLI reads the vault file into memory, checks that this build can read it, and only then asks for the master password in the terminal without echo.
 2. `cerbero-core` parses the header, rejects unknown versions or algorithms, derives the KEK, unwraps the data key and decrypts entries into zeroizing types.
 3. The CLI shows entry names and metadata. It reveals or hands off a secret only on explicit request.
 4. When the command ends, every secret type is dropped and wiped.
+
+A command that changes the vault holds a lock from step 1 until it has replaced the file. [ADR 0007](decisions/0007-command-line-interface.md) describes the lock, the atomic replacement and the location of the file.
 
 ## Errors
 

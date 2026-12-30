@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- `cerbero init` creates a vault and shows its recovery key once. `cerbero add`, `cerbero show` and `cerbero list` store and read login, RDP and hypervisor console credentials (decision record 0007).
+- `Vault::check_file` in `cerbero-core` tells whether a file can be read before asking for a password.
 - `cerbero-core` creates, opens and saves vaults in format version 1, changes the master password and rotates the recovery key. The format is stable, so `FORMAT_VERSION` is 1.
 - Test vectors for format version 1, produced by an independent Python implementation, and fuzz targets for the header, the payload and the recovery key.
 - Default Argon2id memory of 512 MiB for new vaults (decision record 0006).

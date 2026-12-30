@@ -145,6 +145,18 @@ impl Vault {
         })
     }
 
+    /// Checks that this build can read the file, without any key. Call it before
+    /// asking for a password, so that the user does not type one in vain.
+    ///
+    /// Success does not mean that the file is intact: only opening it does.
+    ///
+    /// # Errors
+    ///
+    /// [`HeaderError`] if the file would be rejected before trying a key.
+    pub fn check_file(file: &[u8]) -> Result<(), HeaderError> {
+        VaultFile::parse(file).map(|_| ())
+    }
+
     /// Opens a vault file with the master password.
     ///
     /// # Errors

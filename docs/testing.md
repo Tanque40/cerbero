@@ -13,6 +13,8 @@
 | Property | Inside integration tests, with `proptest` | Invariants over generated inputs, such as decrypt(encrypt(x)) == x and any changed byte is rejected. |
 | Fuzzing | `fuzz/`, outside the workspace | Parsers of untrusted bytes never panic or hang. Needs nightly; not part of `make check`. |
 
+End-to-end tests that answer prompts run the binary in a pseudo-terminal with `rexpect`, on Linux and macOS. `rexpect` turns the terminal's echo off, so the test helper turns it on again: otherwise a prompt that shows a password would pass.
+
 Add a dependency such as `proptest`, `tempfile` or `assert_cmd` as a `[dev-dependencies]` entry of the crate that needs it, when the first test uses it.
 
 ## Required coverage for vault format 1
